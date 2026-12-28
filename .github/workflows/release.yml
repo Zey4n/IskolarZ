@@ -1,0 +1,63 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode signing keystore
+        run: base64 -d debug.keystore.base64 > debug.keystore
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Run unit tests and assemble debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug
+
+      - name: Prepare versioned APK and verify signature
+        id: apk
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APK_NAME="IskolarZ_${TAG}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "${APKSIGNER}" verify --print-certs "${APK_NAME}"
+          echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APK_NAME="${{ steps.apk.outputs.apk_name }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_NAME}" --clobber
+          else
+            if [ -f RELEASE_NOTES.md ]; then
+              gh release create "${TAG}" "${APK_NAME}" --title "IskolarZ ${TAG}" --notes-file RELEASE_NOTES.md
+            else
+              gh release create "${TAG}" "${APK_NAME}" --title "IskolarZ ${TAG}" --generate-notes
+            fi
+          fi

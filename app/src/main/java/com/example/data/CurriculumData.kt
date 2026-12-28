@@ -171,37 +171,43 @@ object CurriculumData {
             val isGeSlot = it.code.startsWith("GE ") && it.code.substringAfter("GE ").toIntOrNull() != null
             val isPeSlot = it.code.startsWith("PE ") && it.code.substringAfter("PE ").toIntOrNull() != null
             !isGeSlot && !isPeSlot
-        }.distinctBy { it.code }
+        }.distinctBy { it.code.uppercase().trim() }
+    }
+
+    val SPECIAL_ELECTIVE_CODES: Set<String> by lazy {
+        SPECIAL_ELECTIVES.map { it.code.uppercase().trim() }.toSet()
+    }
+
+    val ALL_GE_CODES: Set<String> by lazy {
+        (REQUIRED_GES + ELECTIVE_GES).map { it.code.uppercase().trim() }.toSet() + "NATSCI II"
+    }
+
+    private val postrequisitesMap: Map<String, List<String>> by lazy {
+        val result = LinkedHashMap<String, MutableList<String>>()
+        val allCourses = (FULL_CURRICULUM + SPECIAL_ELECTIVES).distinctBy { it.code.uppercase().trim() }
+        val nonCoursePrereqs = setOf(
+            "NONE", "VARIES", "HS ALGEBRA & TRIGONOMETRY",
+            "JUNIOR STANDING", "SENIOR STANDING", "CONSENT OF INSTRUCTOR"
+        )
+        allCourses.forEach { course ->
+            val prereqStr = course.prerequisites.trim()
+            if (prereqStr.isEmpty()) return@forEach
+            prereqStr.split(",").map { it.trim() }.forEach { prereq ->
+                val normPrereq = prereq.uppercase()
+                if (normPrereq.isNotEmpty() && normPrereq !in nonCoursePrereqs) {
+                    val list = result.getOrPut(normPrereq) { mutableListOf() }
+                    if (list.none { it.equals(course.code, ignoreCase = true) }) {
+                        list.add(course.code)
+                    }
+                }
+            }
+        }
+        result
     }
 
     fun getPostrequisites(courseCode: String): String {
         val normalized = courseCode.uppercase().trim()
-        val mappedPostreqs = mapOf(
-            "MATH 83" to "Math 84, Physics 71",
-            "MATH 101" to "Stat 121, Stat 130",
-            "CMSC 11" to "CMSC 21, CMSC 55",
-            "MATH 84" to "Math 85",
-            "CMSC 21" to "CMSC 23, CMSC 123, CMSC 135, Math 174",
-            "CMSC 55" to "CMSC 123, CMSC 130",
-            "MATH 85" to "Math 120, Math 121.1",
-            "CMSC 23" to "CMSC 121, CMSC 124, CMSC 127",
-            "CMSC 123" to "CMSC 124, CMSC 125, CMSC 161, CMSC 178, CMSC 142",
-            "CMSC 130" to "CMSC 135",
-            "STAT 121" to "Stat 122, CMSC 176, Stat Comp 181.1, CMSC 173",
-            "CMSC 121" to "CMSC 122, CMSC 128.1, CMSC 150",
-            "CMSC 124" to "CMSC 141",
-            "CMSC 127" to "CMSC 128.1, CMSC 176",
-            "STAT 122" to "CMSC 177, Stat Comp 183",
-            "MATH 120" to "CMSC 161",
-            "CMSC 125" to "CMSC 138",
-            "CMSC 128.1" to "CMSC 128.2, CMSC 181",
-            "CMSC 176" to "CMSC 177, CMSC 178, CMSC 173",
-            "HI 191" to "HI 193.1, HI 192",
-            "MATH 121.1" to "Math 174",
-            "CMSC 138" to "CMSC 150",
-            "CMSC 197" to "CMSC 198",
-            "CMSC 199" to "CMSC 198"
-        )
-        return mappedPostreqs[normalized] ?: "None"
+        val list = postrequisitesMap[normalized]
+        return if (list.isNullOrEmpty()) "None" else list.joinToString(", ")
     }
 }
