@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,7 @@ import com.example.data.UserProfileEntity
 import com.example.domain.AcademicCalculator
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.GradeItemRow
+import com.example.ui.components.GwaSparklineCard
 import com.example.ui.components.formatNumberClean
 import com.example.ui.dialogs.AddNewGradeDialog
 import com.example.ui.dialogs.EditGradeDialog
@@ -67,10 +69,12 @@ import java.util.Locale
 @Composable
 fun DashboardTab(
     viewModel: IskolarZViewModel,
-    profile: UserProfileEntity
+    profile: UserProfileEntity,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val grades by viewModel.gradeRecords.collectAsStateWithLifecycle()
     val stats by viewModel.gwaStatsState.collectAsStateWithLifecycle()
+    val semesterTrend by viewModel.semesterTrend.collectAsStateWithLifecycle()
 
     var isEditProfileDialogShown by remember { mutableStateOf(false) }
     var isAddGradeDialogShown by remember { mutableStateOf(false) }
@@ -78,12 +82,10 @@ fun DashboardTab(
     var gradeToDelete by remember { mutableStateOf<GradeRecordEntity?>(null) }
     var gradeToEdit by remember { mutableStateOf<GradeRecordEntity?>(null) }
 
-    val dashboardScrollState = rememberScrollState()
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(dashboardScrollState)
+            .verticalScroll(scrollState)
             .padding(16.dp)
     ) {
         // Welcome and Edit button
@@ -236,6 +238,11 @@ fun DashboardTab(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+
+        if (viewModel.isGwaVisible && semesterTrend.size >= 2) {
+            GwaSparklineCard(trend = semesterTrend)
+            Spacer(modifier = Modifier.height(16.dp))
+        }
 
         // Second Card: Metric Overview
         Card(

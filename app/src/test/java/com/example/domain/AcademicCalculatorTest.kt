@@ -255,4 +255,84 @@ class AcademicCalculatorTest {
         assertTrue(semesters.contains("AY 2024-2025 First Semester - START"))
         assertTrue(semesters.contains("AY 2032-2033 Midyear"))
     }
+
+    @Test
+    fun `approved underload semester clears underloadedSemesters and sets standingNote`() {
+        val approvedSem = "AY 2024-2025 First Semester"
+        val unapprovedSem = "AY 2024-2025 Second Semester"
+        val grades = listOf(
+            GradeEntry(1, "CMSC 11", "Intro", 3.0, "1.00", "$approvedSem - START", false),
+            GradeEntry(2, "CMSC 21", "Prog", 3.0, "1.25", approvedSem, false),
+            GradeEntry(3, "Math 101", "Stat", 3.0, "1.25", approvedSem, false),
+            GradeEntry(4, "Kas 1", "Kas", 3.0, "1.00", approvedSem, false, isGE = true), // 12u approved
+            GradeEntry(5, "CMSC 55", "Discrete", 3.0, "1.25", unapprovedSem, false),
+            GradeEntry(6, "Comm 10", "Comm", 3.0, "1.25", unapprovedSem, false, isGE = true) // 6u unapproved
+        )
+
+        // Without approval both regular semesters are flagged underloaded
+        val statsUnapproved = AcademicCalculator.computeGwaStats(grades)
+        assertEquals(listOf(approvedSem, unapprovedSem), statsUnapproved.underloadedSemesters)
+
+        // Approving with " - START" suffix normalizes and clears only the approved semester
+        val statsApproved = AcademicCalculator.computeGwaStats(
+            grades = grades,
+            approvedUnderloadSemesters = setOf("$approvedSem - START")
+        )
+        assertEquals(listOf(unapprovedSem), statsApproved.underloadedSemesters)
+
+        // Semester summary reports "Approved Underload" when approved, and "Needs ≥15u for US/CS" otherwise
+        val summaryUnapproved = AcademicCalculator.computeSemesterSummary(grades, approvedSem)
+        assertEquals("", summaryUnapproved.standing)
+        assertEquals("Needs ≥15u for US/CS", summaryUnapproved.standingNote)
+
+        val summaryApproved = AcademicCalculator.computeSemesterSummary(
+            grades = grades,
+            semesterName = approvedSem,
+            approvedUnderloadSemesters = setOf("$approvedSem - START")
+        )
+        assertEquals("", summaryApproved.standing)
+        assertEquals("Approved Underload", summaryApproved.standingNote)
+    }
+
+    @Test
+    fun `computeSemesterTrend returns chronological short labels and excludes credited and drp-only terms`() {
+        val grades = listOf(
+            // Excluded: Credited Units
+            GradeEntry(1, "Wika 1", "Wika", 3.0, "1.25", "Credited Units", false, isGE = true),
+            // Included (unsorted): AY 2024-2025 Midyear -> 24-25 MY
+            GradeEntry(2, "Ethics 1", "Ethics", 3.0, "1.50", "AY 2024-2025 Midyear", false, isGE = true),
+            // Excluded: DRP-only term
+            GradeEntry(3, "CMSC 123", "Data Struct", 3.0, "DRP", "AY 2025-2026 First Semester", false),
+            // Included (unsorted): AY 2024-2025 Second Semester -> 24-25 S2 (includes 5.00, ignores DRP and PE)
+            GradeEntry(4, "CMSC 21", "Prog", 3.0, "1.00", "AY 2024-2025 Second Semester", false),
+            GradeEntry(5, "Math 83", "Calc 1", 3.0, "5.00", "AY 2024-2025 Second Semester", false),
+            GradeEntry(6, "Kas 1", "Kas", 3.0, "DRP", "AY 2024-2025 Second Semester", false, isGE = true),
+            GradeEntry(7, "PE 2", "PE 2", 2.0, "1.00", "AY 2024-2025 Second Semester", true),
+            // Included (unsorted): AY 2024-2025 First Semester - START -> 24-25 S1
+            GradeEntry(8, "CMSC 11", "Intro", 3.0, "1.25", "AY 2024-2025 First Semester - START", false),
+            GradeEntry(9, "Math 101", "Stat", 3.0, "1.75", "AY 2024-2025 First Semester", false),
+            GradeEntry(10, "PE 1", "PE 1", 2.0, "1.00", "AY 2024-2025 First Semester", true),
+            // Excluded: P/INC-only term (no GWA-included grades)
+            GradeEntry(11, "CMSC 190", "Practicum", 3.0, "P", "AY 2025-2026 Second Semester", false),
+            GradeEntry(12, "CMSC 199", "Thesis", 3.0, "INC", "AY 2025-2026 Second Semester", false)
+        )
+
+        val trend = AcademicCalculator.computeSemesterTrend(grades)
+        assertEquals(3, trend.size)
+
+        assertEquals("AY 2024-2025 First Semester", trend[0].semesterName)
+        assertEquals("24-25 S1", trend[0].shortLabel)
+        assertEquals(6.0, trend[0].gwaUnits, 1e-9)
+        assertEquals(1.50, trend[0].gwa, 1e-9)
+
+        assertEquals("AY 2024-2025 Second Semester", trend[1].semesterName)
+        assertEquals("24-25 S2", trend[1].shortLabel)
+        assertEquals(6.0, trend[1].gwaUnits, 1e-9)
+        assertEquals(3.00, trend[1].gwa, 1e-9)
+
+        assertEquals("AY 2024-2025 Midyear", trend[2].semesterName)
+        assertEquals("24-25 MY", trend[2].shortLabel)
+        assertEquals(3.0, trend[2].gwaUnits, 1e-9)
+        assertEquals(1.50, trend[2].gwa, 1e-9)
+    }
 }

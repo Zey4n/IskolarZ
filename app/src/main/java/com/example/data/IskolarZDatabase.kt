@@ -176,7 +176,7 @@ interface CalculatorDraftDao {
         CalculatorDraftEntity::class
     ],
     version = 2,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class IskolarZDatabase : RoomDatabase() {
     abstract val userProfileDao: UserProfileDao
@@ -230,6 +230,7 @@ abstract class IskolarZDatabase : RoomDatabase() {
                     IskolarZDatabase::class.java,
                     DATABASE_NAME
                 )
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addMigrations(MIGRATION_1_2)
                     .build()
                 INSTANCE = instance

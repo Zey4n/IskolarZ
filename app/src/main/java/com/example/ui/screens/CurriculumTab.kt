@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -69,7 +71,8 @@ import com.example.viewmodel.IskolarZViewModel
 @Composable
 fun CurriculumTab(
     viewModel: IskolarZViewModel,
-    profile: UserProfileEntity
+    profile: UserProfileEntity,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val grades by viewModel.gradeRecords.collectAsStateWithLifecycle()
     val mappedCurriculum by viewModel.curriculumState.collectAsStateWithLifecycle()
@@ -190,7 +193,8 @@ fun CurriculumTab(
                 ) {
                     items(
                         items = searchResults,
-                        key = { "search_${it.code}" }
+                        key = { "search_${it.code}" },
+                        contentType = { "search_result" }
                     ) { course ->
                         Card(
                             modifier = Modifier
@@ -417,13 +421,17 @@ fun CurriculumTab(
         Spacer(modifier = Modifier.height(12.dp))
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             groupedCurriculum.forEach { (semesterHeader, itemsList) ->
-                item(key = "hdr_$semesterHeader") {
+                item(
+                    key = "hdr_$semesterHeader",
+                    contentType = "header"
+                ) {
                     Text(
                         text = semesterHeader,
                         fontSize = 12.sp,
@@ -438,7 +446,8 @@ fun CurriculumTab(
 
                 items(
                     items = itemsList,
-                    key = { it.stableKey }
+                    key = { it.stableKey },
+                    contentType = { "course_card" }
                 ) { entry ->
                     val course = entry.course
                     val isPassed = entry.isPassed

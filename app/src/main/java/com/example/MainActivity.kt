@@ -6,10 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Assessment
@@ -98,11 +102,38 @@ class MainActivity : ComponentActivity() {
                             }
 
                             is ProfileUiState.Ready -> {
-                                when (viewModel.currentTab) {
-                                    0 -> DashboardTab(viewModel = viewModel, profile = state.profile)
-                                    1 -> GradesTab(viewModel = viewModel, profile = state.profile)
-                                    2 -> CurriculumTab(viewModel = viewModel, profile = state.profile)
-                                    3 -> CalculatorTab(viewModel = viewModel)
+                                val dashboardScrollState = rememberScrollState()
+                                val gradesListState = rememberLazyListState()
+                                val curriculumListState = rememberLazyListState()
+                                val calculatorListState = rememberLazyListState()
+
+                                Crossfade(
+                                    targetState = viewModel.currentTab,
+                                    animationSpec = tween(durationMillis = 110),
+                                    label = "main_tab_crossfade"
+                                ) { tab ->
+                                    when (tab) {
+                                        0 -> DashboardTab(
+                                            viewModel = viewModel,
+                                            profile = state.profile,
+                                            scrollState = dashboardScrollState
+                                        )
+                                        1 -> GradesTab(
+                                            viewModel = viewModel,
+                                            profile = state.profile,
+                                            listState = gradesListState
+                                        )
+                                        2 -> CurriculumTab(
+                                            viewModel = viewModel,
+                                            profile = state.profile,
+                                            listState = curriculumListState
+                                        )
+                                        3 -> CalculatorTab(
+                                            viewModel = viewModel,
+                                            profile = state.profile,
+                                            listState = calculatorListState
+                                        )
+                                    }
                                 }
                             }
                         }

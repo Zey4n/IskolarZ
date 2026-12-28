@@ -113,4 +113,75 @@ class BackupManagerTest {
         assertEquals(0, parsed.calculatorDrafts.size)
         assertEquals(1, parsed.skippedDraftsCount)
     }
+
+    @Test
+    fun `round trip preserves approvedUnderloadSemesters cleaned and sorted`() {
+        val exported = BackupManager.exportToJson(
+            profile = null,
+            grades = emptyList(),
+            drafts = emptyList(),
+            approvedUnderloadSemesters = setOf(
+                "AY 2025-2026 First Semester",
+                "AY 2024-2025 Second Semester - START",
+                "   ",
+                "AY 2024-2025 First Semester - START",
+                "AY 2024-2025 Second Semester"
+            )
+        )
+        val payload = BackupManager.parseFromJson(exported).getOrThrow()
+        assertEquals(
+            listOf(
+                "AY 2024-2025 First Semester",
+                "AY 2024-2025 Second Semester",
+                "AY 2025-2026 First Semester"
+            ),
+            payload.approvedUnderloadSemesters
+        )
+
+        // Parsing raw unsorted array with dirty entries also cleans, deduplicates, and sorts
+        val rawUnsorted = """
+            {
+              "format": "iskolarz-backup",
+              "grades": [],
+              "approvedUnderloadSemesters": [
+                "AY 2025-2026 Second Semester - START",
+                "AY 2024-2025 First Semester",
+                "",
+                123,
+                "AY 2024-2025 First Semester - START"
+              ]
+            }
+        """.trimIndent()
+        val parsedRaw = BackupManager.parseFromJson(rawUnsorted).getOrThrow()
+        assertEquals(
+            listOf(
+                "AY 2024-2025 First Semester",
+                "AY 2025-2026 Second Semester"
+            ),
+            parsedRaw.approvedUnderloadSemesters
+        )
+    }
+
+    @Test
+    fun `absent approvedUnderloadSemesters defaults to empty list for backward compatibility`() {
+        val legacyBackup = """
+            {
+              "format": "iskolarz-backup",
+              "schemaVersion": 1,
+              "grades": []
+            }
+        """.trimIndent()
+        val result = BackupManager.parseFromJson(legacyBackup)
+        assertTrue(result.isSuccess)
+        assertTrue(result.getOrThrow().approvedUnderloadSemesters.isEmpty())
+    }
+
+    @Test
+    fun `non-array approvedUnderloadSemesters is rejected cleanly`() {
+        val invalidValues = listOf("\"AY 2024-2025 First Semester\"", "{}", "42", "true", "null")
+        for (bad in invalidValues) {
+            val json = """{"format":"iskolarz-backup","grades":[],"approvedUnderloadSemesters":$bad}"""
+            assertTrue("Expected failure for $bad", BackupManager.parseFromJson(json).isFailure)
+        }
+    }
 }

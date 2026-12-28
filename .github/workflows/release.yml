@@ -32,17 +32,23 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
-      - name: Run unit tests and assemble debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Run unit tests and assemble release APK
+        run: ./gradlew testDebugUnitTest assembleRelease
 
-      - name: Prepare versioned APK and verify signature
+      - name: Prepare versioned APK and verify signature & metadata
         id: apk
         run: |
           TAG="${GITHUB_REF_NAME}"
           APK_NAME="IskolarZ_${TAG}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
-          "${APKSIGNER}" verify --print-certs "${APK_NAME}"
+          AAPT2="$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -n 1)"
+          CERT_OUT="$("${APKSIGNER}" verify --print-certs "${APK_NAME}")"
+          echo "${CERT_OUT}"
+          echo "${CERT_OUT}" | grep -qi "844d17ca6c167196aed7ab5052f61edd75751c0a1e78beb1a1f1f35084e34b06" || { echo "ERROR: Signing cert mismatch!"; exit 1; }
+          BADGING="$("${AAPT2}" dump badging "${APK_NAME}" | grep -E "^package:")"
+          echo "${BADGING}"
+          echo "${BADGING}" | grep -q "com.aistudio.iskolarz.fgyunw" || { echo "ERROR: applicationId mismatch!"; exit 1; }
           echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
 
       - name: Create GitHub Release

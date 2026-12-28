@@ -1,5 +1,7 @@
 package com.example.data
 
+import java.util.concurrent.ConcurrentHashMap
+
 data class CourseInfo(
     val code: String,
     val name: String,
@@ -155,23 +157,47 @@ object CurriculumData {
         CourseInfo("PI 100", "The Life and Works of Jose Rizal", 3.0, "Life, works, and writings of the Philippine national hero, Dr. Jose Rizal. Major novels, essays, and correspondence are read and analyzed within their 19th-century colonial context. Nationalism, civic duty, and critical thinking about Philippine society are fostered.", "None", 4, "Second Semester", "PI100")
     )
 
+    private val trackCourseListCache = ConcurrentHashMap<String, List<CourseInfo>>()
+    private val searchedCoursesCache = ConcurrentHashMap<String, List<CourseInfo>>()
+    private val courseLookupByTrackCache = ConcurrentHashMap<String, Map<String, CourseInfo>>()
+
     fun getCourseListForTrack(track: String): List<CourseInfo> {
-        return FULL_CURRICULUM.filter { !it.isTrackSpecific || it.requiredTrack == track }
+        return trackCourseListCache.getOrPut(track) {
+            FULL_CURRICULUM.filter { !it.isTrackSpecific || it.requiredTrack == track }
+        }
     }
 
     fun getAllSearchedCourses(track: String): List<CourseInfo> {
-        val list = getCourseListForTrack(track).toMutableList()
-        // Add required GEs with their actual codes
-        list.addAll(REQUIRED_GES)
-        // Add elective GEs with their actual codes
-        list.addAll(ELECTIVE_GES)
-        // Add elective CS subjects
-        list.addAll(SPECIAL_ELECTIVES)
-        return list.filter { 
-            val isGeSlot = it.code.startsWith("GE ") && it.code.substringAfter("GE ").toIntOrNull() != null
-            val isPeSlot = it.code.startsWith("PE ") && it.code.substringAfter("PE ").toIntOrNull() != null
-            !isGeSlot && !isPeSlot
-        }.distinctBy { it.code.uppercase().trim() }
+        return searchedCoursesCache.getOrPut(track) {
+            val list = getCourseListForTrack(track).toMutableList()
+            // Add required GEs with their actual codes
+            list.addAll(REQUIRED_GES)
+            // Add elective GEs with their actual codes
+            list.addAll(ELECTIVE_GES)
+            // Add elective CS subjects
+            list.addAll(SPECIAL_ELECTIVES)
+            list.filter {
+                val isGeSlot = it.code.startsWith("GE ") && it.code.substringAfter("GE ").toIntOrNull() != null
+                val isPeSlot = it.code.startsWith("PE ") && it.code.substringAfter("PE ").toIntOrNull() != null
+                !isGeSlot && !isPeSlot
+            }.distinctBy { it.code.uppercase().trim() }
+        }
+    }
+
+    fun findCourseByCode(code: String, track: String): CourseInfo? {
+        val normalized = code.trim().uppercase()
+        if (normalized.isEmpty()) return null
+        val lookup = courseLookupByTrackCache.getOrPut(track) {
+            val map = HashMap<String, CourseInfo>()
+            for (course in getAllSearchedCourses(track)) {
+                map.putIfAbsent(course.code.trim().uppercase(), course)
+            }
+            for (course in getCourseListForTrack(track)) {
+                map.putIfAbsent(course.code.trim().uppercase(), course)
+            }
+            map
+        }
+        return lookup[normalized]
     }
 
     val SPECIAL_ELECTIVE_CODES: Set<String> by lazy {

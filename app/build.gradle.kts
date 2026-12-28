@@ -10,12 +10,12 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    // Kept unchanged so v1.2.0 upgrades in-place over existing installed app data
+    // Kept unchanged so v1.3.0 upgrades in-place over existing installed app data
     applicationId = "com.aistudio.iskolarz.fgyunw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.2.0"
+    versionCode = 3
+    versionName = "1.3.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -39,9 +39,16 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      isDebuggable = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
+      signingConfig =
+        if (!providers.environmentVariable("STORE_PASSWORD").orNull.isNullOrBlank()) {
+          signingConfigs.getByName("release")
+        } else {
+          signingConfigs.getByName("debugConfig")
+        }
     }
     debug {
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -55,6 +62,14 @@ android {
     compose = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+}
+
+composeCompiler {
+  stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
+}
+
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -90,5 +105,5 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
-  "ksp"(libs.androidx.room.compiler)
+  ksp(libs.androidx.room.compiler)
 }

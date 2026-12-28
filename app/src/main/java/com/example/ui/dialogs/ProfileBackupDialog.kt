@@ -122,7 +122,10 @@ fun EditProfileDialog(
                         it.readText()
                     } ?: throw IllegalStateException("Could not read selected file.")
                 }
-                viewModel.previewBackupJson(json).fold(
+                val previewResult = withContext(Dispatchers.Default) {
+                    viewModel.previewBackupJson(json)
+                }
+                previewResult.fold(
                     onSuccess = { payload ->
                         pendingImportPayload = payload
                     },
@@ -354,6 +357,11 @@ fun EditProfileDialog(
         } else {
             "• Calculator Drafts: Keep current (not in file)"
         }
+        val underloadLine = if (payload.includesApprovedUnderloads) {
+            "\n• Approved Underloads: ${payload.approvedUnderloadSemesters.size}"
+        } else {
+            ""
+        }
         AlertDialog(
             onDismissRequest = { pendingImportPayload = null },
             title = {
@@ -369,7 +377,7 @@ fun EditProfileDialog(
                 Text(
                     text = "Restore preview:\n" +
                         "$gradesLine\n" +
-                        "$draftsLine\n" +
+                        "$draftsLine$underloadLine\n" +
                         "• Profile: ${payload.profile?.nickname ?: "Keep current"}\n\n" +
                         (if (skippedTotal > 0) "Note: Invalid or duplicate entries were skipped.\n\n" else "") +
                         "Export a backup first if you want to keep your current data.",

@@ -16,13 +16,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Feed
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Feed
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +55,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.GradeRecordEntity
 import com.example.data.UserProfileEntity
+import com.example.domain.AcademicCalculator
+import com.example.domain.SemesterSummary
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.formatNumberClean
 import com.example.ui.components.gradeDisplayColor
@@ -62,16 +69,19 @@ import java.util.Locale
 @Composable
 fun GradesTab(
     viewModel: IskolarZViewModel,
-    profile: UserProfileEntity
+    profile: UserProfileEntity,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val grades by viewModel.gradeRecords.collectAsStateWithLifecycle()
     val semestersWithGrades by viewModel.sortedSemestersWithGrades.collectAsStateWithLifecycle()
+    val semesterSummaries by viewModel.semesterSummaries.collectAsStateWithLifecycle()
+    val approvedUnderloadSemesters by viewModel.approvedUnderloadSemesters.collectAsStateWithLifecycle()
 
     if (semestersWithGrades.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                 Icon(
-                    Icons.Default.Feed,
+                    Icons.AutoMirrored.Filled.Feed,
                     contentDescription = "History",
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(64.dp)
@@ -100,9 +110,25 @@ fun GradesTab(
     var gradeToEdit by remember { mutableStateOf<GradeRecordEntity?>(null) }
     var gradeToDelete by remember { mutableStateOf<GradeRecordEntity?>(null) }
 
-    val summary = remember(grades, selectedSemester) {
-        viewModel.computeSemesterSummary(grades, selectedSemester)
-    }
+    val cleanSelectedSemester = AcademicCalculator.cleanSemesterName(selectedSemester)
+    val summary = semesterSummaries[selectedSemester]
+        ?: semesterSummaries[cleanSelectedSemester]
+        ?: SemesterSummary(
+            semesterName = cleanSelectedSemester,
+            sortedGrades = emptyList(),
+            semGwa = 0.0,
+            gwaUnits = 0.0,
+            academicUnitsTaken = 0.0,
+            peNstpUnits = 0.0,
+            hasPendingOrFailed = false,
+            standing = "",
+            standingNote = ""
+        )
+    val isUnderloaded = AcademicCalculator.isRegularSemester(selectedSemester) &&
+        summary.academicUnitsTaken > 0.0 &&
+        summary.academicUnitsTaken < AcademicCalculator.MIN_REGULAR_LOAD_UNITS - 1e-9
+    val isApprovedUnderload = selectedSemester in approvedUnderloadSemesters ||
+        cleanSelectedSemester in approvedUnderloadSemesters
 
     val entityById = remember(grades) {
         grades.associateBy { it.id }
@@ -280,13 +306,11 @@ fun GradesTab(
                                     text = summary.standingNote.ifEmpty { "Regular Academic Standing" },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (
+                                    color = when {
+                                        summary.standingNote.startsWith("Approved") -> MaterialTheme.colorScheme.secondary
                                         summary.standingNote.startsWith("Needs") ||
-                                        summary.standingNote.startsWith("Pending")
-                                    ) {
-                                        WarningOrange
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                            summary.standingNote.startsWith("Pending") -> WarningOrange
+                                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -332,6 +356,66 @@ fun GradesTab(
                         )
                     }
                 }
+
+                if (isUnderloaded) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .background(
+                                color = if (isApprovedUnderload) {
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isApprovedUnderload) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            )
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { viewModel.toggleApprovedUnderload(selectedSemester) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isApprovedUnderload) {
+                                Icons.Default.CheckCircle
+                            } else {
+                                Icons.Default.RadioButtonUnchecked
+                            },
+                            contentDescription = if (isApprovedUnderload) {
+                                "Approved underload"
+                            } else {
+                                "Mark as approved underload"
+                            },
+                            tint = if (isApprovedUnderload) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                            },
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Approved Underload / Graduating Sem",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isApprovedUnderload) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
@@ -359,10 +443,14 @@ fun GradesTab(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                LazyColumn(modifier = Modifier.weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f)
+                ) {
                     items(
                         items = summary.sortedGrades,
-                        key = { it.id }
+                        key = { it.id },
+                        contentType = { "grade_row" }
                     ) { gr ->
                         val entity = entityById[gr.id]
                         Row(

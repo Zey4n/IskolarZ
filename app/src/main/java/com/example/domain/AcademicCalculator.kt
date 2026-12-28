@@ -43,6 +43,13 @@ data class SemesterSummary(
     val standingNote: String = ""
 )
 
+data class SemesterTrendPoint(
+    val semesterName: String,
+    val shortLabel: String,
+    val gwa: Double,
+    val gwaUnits: Double
+)
+
 object AcademicCalculator {
     const val TOTAL_ACADEMIC_UNITS_REQUIRED = 158.0
     const val REQUIRED_PE_COUNT = 4
@@ -130,7 +137,11 @@ object AcademicCalculator {
         }
     }
 
-    fun computeGwaStats(grades: List<GradeEntry>): GwaStats {
+    fun computeGwaStats(
+        grades: List<GradeEntry>,
+        approvedUnderloadSemesters: Set<String> = emptySet()
+    ): GwaStats {
+        val cleanedApproved = approvedUnderloadSemesters.map { cleanSemesterName(it) }.toSet()
         var totalWeightedGrades = 0.0
         var totalAcademicUnitsForGwa = 0.0
         var academicUnitsEarned = 0.0
@@ -189,7 +200,7 @@ object AcademicCalculator {
         val remainingUnits = maxOf(0.0, TOTAL_ACADEMIC_UNITS_REQUIRED - academicUnitsEarned)
         val underloadedSemesters = sortSemestersChronologically(
             regularSemAcademicUnits
-                .filter { (_, units) -> units < MIN_REGULAR_LOAD_UNITS - EPS }
+                .filter { (sem, units) -> units < MIN_REGULAR_LOAD_UNITS - EPS && sem !in cleanedApproved }
                 .keys
                 .toList()
         )
@@ -259,8 +270,13 @@ object AcademicCalculator {
         val normCode: String
     )
 
-    fun computeSemesterSummary(grades: List<GradeEntry>, semesterName: String): SemesterSummary {
+    fun computeSemesterSummary(
+        grades: List<GradeEntry>,
+        semesterName: String,
+        approvedUnderloadSemesters: Set<String> = emptySet()
+    ): SemesterSummary {
         val targetSem = cleanSemesterName(semesterName)
+        val cleanedApproved = approvedUnderloadSemesters.map { cleanSemesterName(it) }.toSet()
         val sortedGrades = grades
             .filter { cleanSemesterName(it.academicYear) == targetSem }
             .map { entry ->
@@ -324,6 +340,10 @@ object AcademicCalculator {
         }
 
         val isRegular = isRegularSemester(targetSem)
+        val isApprovedUnderload = isRegular &&
+            academicUnitsTaken > 0.0 &&
+            academicUnitsTaken < MIN_REGULAR_LOAD_UNITS - EPS &&
+            targetSem in cleanedApproved
         val semGwa = if (gwaUnits > 0.0) gwaWeighted / gwaUnits else 0.0
         val standing = getSemestralStanding(
             gwa = semGwa,
@@ -336,6 +356,7 @@ object AcademicCalculator {
             !isRegular -> "Non-Regular Term"
             academicUnitsTaken <= 0.0 -> "No Academic Units"
             hasPendingOrFailed -> "Pending / Failed Subject"
+            isApprovedUnderload -> "Approved Underload"
             gwaUnits > 0.0 && semGwa <= COLLEGE_SCHOLAR_MAX_GWA + EPS && academicUnitsTaken < MIN_REGULAR_LOAD_UNITS - EPS ->
                 "Needs ≥15u for US/CS"
             else -> "Regular Academic Standing"
@@ -352,6 +373,49 @@ object AcademicCalculator {
             standing = standing,
             standingNote = standingNote
         )
+    }
+
+    private fun formatShortSemesterLabel(cleanedSem: String): String? {
+        val match = AY_REGEX.find(cleanedSem) ?: return null
+        val startYear = match.groupValues[1].takeLast(2)
+        val endYear = match.groupValues[2].takeLast(2)
+        val termSuffix = when {
+            cleanedSem.contains("First Semester") -> "S1"
+            cleanedSem.contains("Second Semester") -> "S2"
+            cleanedSem.contains("Midyear") -> "MY"
+            else -> return null
+        }
+        return "$startYear-$endYear $termSuffix"
+    }
+
+    fun computeSemesterTrend(grades: List<GradeEntry>): List<SemesterTrendPoint> {
+        val weightedBySem = LinkedHashMap<String, Double>()
+        val unitsBySem = LinkedHashMap<String, Double>()
+
+        for (record in grades) {
+            if (record.isPEorNSTP || !record.units.isFinite() || record.units <= 0.0) continue
+            val cleanedSem = cleanSemesterName(record.academicYear)
+            if (cleanedSem == "Credited Units" || parseSemesterToVal(cleanedSem) == 0.0) continue
+            if (formatShortSemesterLabel(cleanedSem) == null) continue
+
+            val (kind, numeric) = classifyGrade(record.grade)
+            if (kind == GradeKind.PASS_NUMERIC || kind == GradeKind.FAIL_NUMERIC) {
+                weightedBySem[cleanedSem] = (weightedBySem[cleanedSem] ?: 0.0) + (numeric ?: 0.0) * record.units
+                unitsBySem[cleanedSem] = (unitsBySem[cleanedSem] ?: 0.0) + record.units
+            }
+        }
+
+        return sortSemestersChronologically(unitsBySem.keys.toList()).mapNotNull { sem ->
+            val gwaUnits = unitsBySem[sem] ?: return@mapNotNull null
+            if (gwaUnits <= 0.0) return@mapNotNull null
+            val shortLabel = formatShortSemesterLabel(sem) ?: return@mapNotNull null
+            SemesterTrendPoint(
+                semesterName = sem,
+                shortLabel = shortLabel,
+                gwa = (weightedBySem[sem] ?: 0.0) / gwaUnits,
+                gwaUnits = gwaUnits
+            )
+        }
     }
 
     fun parseSemesterToVal(semStr: String): Double {

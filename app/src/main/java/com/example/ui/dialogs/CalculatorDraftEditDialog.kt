@@ -312,7 +312,8 @@ fun CalculatorDraftEditDialog(
                 ) {
                     itemsIndexed(
                         items = rowStates,
-                        key = { _, item -> item.id }
+                        key = { _, item -> item.id },
+                        contentType = { _, _ -> "requirement_editor" }
                     ) { index, item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),

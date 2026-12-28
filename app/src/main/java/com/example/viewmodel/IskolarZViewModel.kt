@@ -24,21 +24,32 @@ import com.example.domain.CalculatorDraftData
 import com.example.domain.CourseClassifier
 import com.example.domain.CurriculumChecklistItem
 import com.example.domain.CurriculumMapper
+import com.example.domain.DraftEvaluation
 import com.example.domain.GwaStats
 import com.example.domain.ScoreCalculatorEngine
 import com.example.domain.SemesterSummary
+import com.example.domain.SemesterTrendPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+
+data class EvaluatedDraftUi(
+    val entity: CalculatorDraftEntity,
+    val draftData: CalculatorDraftData,
+    val evaluation: DraftEvaluation
+)
 
 sealed interface ProfileUiState {
     data object Loading : ProfileUiState
@@ -49,10 +60,10 @@ sealed interface ProfileUiState {
 class IskolarZViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: IskolarZRepository
-    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     // GWA visibility state - hidden by default on subsequent launches once records exist
     private var hasUserToggledGwa = false
+    private var hasInitializedGwaVisibility = false
     var isGwaVisible by mutableStateOf(false)
         private set
 
@@ -64,19 +75,23 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
     // Tab state (survives configuration changes)
     var currentTab by mutableIntStateOf(0)
 
-    // Persisted max year to generate semesters for (extended by user via Edit Profile)
-    var maxYearEnd by mutableIntStateOf(
-        prefs.getInt(KEY_MAX_YEAR_END, defaultMaxYearEnd())
-    )
+    // Persisted max year to generate semesters for (loaded asynchronously from SharedPreferences)
+    var maxYearEnd by mutableIntStateOf(defaultMaxYearEnd())
         private set
+
+    private val _approvedUnderloadSemesters = MutableStateFlow<Set<String>>(emptySet())
+    val approvedUnderloadSemesters: StateFlow<Set<String>> = _approvedUnderloadSemesters.asStateFlow()
 
     val userProfile: StateFlow<UserProfileEntity?>
     val profileUiState: StateFlow<ProfileUiState>
     val gradeRecords: StateFlow<List<GradeRecordEntity>>
     val calculatorDrafts: StateFlow<List<CalculatorDraftEntity>>
+    val evaluatedDrafts: StateFlow<List<EvaluatedDraftUi>>
     val gwaStatsState: StateFlow<GwaStats>
     val curriculumState: StateFlow<List<CurriculumChecklistItem>>
     val sortedSemestersWithGrades: StateFlow<List<String>>
+    val semesterSummaries: StateFlow<Map<String, SemesterSummary>>
+    val semesterTrend: StateFlow<List<SemesterTrendPoint>>
 
     init {
         val db = IskolarZDatabase.getDatabase(application)
@@ -98,8 +113,27 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
         calculatorDrafts = repository.allDrafts
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        gwaStatsState = gradeRecords
-            .map { grades -> AcademicCalculator.computeGwaStats(grades.map { it.toDomain() }) }
+        evaluatedDrafts = calculatorDrafts
+            .map { drafts ->
+                drafts.map { entity ->
+                    val data = ScoreCalculatorEngine.parseDraft(entity.requirementsJson)
+                    EvaluatedDraftUi(
+                        entity = entity,
+                        draftData = data,
+                        evaluation = ScoreCalculatorEngine.evaluate(data)
+                    )
+                }
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        gwaStatsState = combine(gradeRecords, _approvedUnderloadSemesters) { grades, approved ->
+            AcademicCalculator.computeGwaStats(
+                grades = grades.map { it.toDomain() },
+                approvedUnderloadSemesters = approved
+            )
+        }
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GwaStats())
@@ -122,11 +156,59 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+        semesterSummaries = combine(gradeRecords, _approvedUnderloadSemesters) { grades, approved ->
+            val grouped = grades
+                .map { it.toDomain() }
+                .groupBy { AcademicCalculator.cleanSemesterName(it.academicYear) }
+            val result = LinkedHashMap<String, SemesterSummary>(grouped.size)
+            for ((sem, semGrades) in grouped) {
+                result[sem] = AcademicCalculator.computeSemesterSummary(
+                    grades = semGrades,
+                    semesterName = sem,
+                    approvedUnderloadSemesters = approved
+                )
+            }
+            result
+        }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+        semesterTrend = gradeRecords
+            .map { grades ->
+                AcademicCalculator.computeSemesterTrend(grades.map { it.toDomain() })
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        // Zero main-thread SharedPreferences I/O at startup
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val loadedMaxYear = prefs.getInt(KEY_MAX_YEAR_END, defaultMaxYearEnd())
+            val loadedApproved = prefs.getStringSet(KEY_APPROVED_UNDERLOAD_SEMS, emptySet())
+                .orEmpty()
+                .map { AcademicCalculator.cleanSemesterName(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
+            _approvedUnderloadSemesters.value = loadedApproved
+            withContext(Dispatchers.Main) {
+                maxYearEnd = maxOf(maxYearEnd, loadedMaxYear)
+            }
+        }
+
+        // Derive initial GWA visibility once from Room flows without extra direct queries
         viewModelScope.launch {
-            val profile = repository.getUserProfileDirect()
-            val count = repository.getGradesCountDirect()
-            if (!hasUserToggledGwa) {
-                isGwaVisible = !(profile != null && count > 0)
+            val (profile, hasGrades) = combine(
+                repository.userProfile,
+                repository.allGrades
+            ) { profile, grades ->
+                profile to grades.isNotEmpty()
+            }.first()
+            if (!hasUserToggledGwa && !hasInitializedGwaVisibility) {
+                hasInitializedGwaVisibility = true
+                isGwaVisible = !(profile != null && hasGrades)
             }
         }
     }
@@ -147,8 +229,33 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
 
     // Extend selectable academic years (persisted across launches)
     fun incrementMaxYear() {
-        maxYearEnd += 1
-        prefs.edit().putInt(KEY_MAX_YEAR_END, maxYearEnd).apply()
+        val nextMaxYear = maxYearEnd + 1
+        maxYearEnd = nextMaxYear
+        viewModelScope.launch(Dispatchers.IO) {
+            getApplication<Application>()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_MAX_YEAR_END, nextMaxYear)
+                .apply()
+        }
+    }
+
+    fun toggleApprovedUnderload(semesterName: String) {
+        val cleaned = AcademicCalculator.cleanSemesterName(semesterName)
+        if (cleaned.isEmpty()) return
+        val updated = LinkedHashSet(_approvedUnderloadSemesters.value)
+        if (!updated.add(cleaned)) {
+            updated.remove(cleaned)
+        }
+        val snapshot = updated.toSet()
+        _approvedUnderloadSemesters.value = snapshot
+        viewModelScope.launch(Dispatchers.IO) {
+            getApplication<Application>()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_APPROVED_UNDERLOAD_SEMS, HashSet(snapshot))
+                .apply()
+        }
     }
 
     fun getAvailableSemesters(profile: UserProfileEntity?): List<String> {
@@ -233,7 +340,11 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
         AcademicCalculator.getLatinHonor(gwa, totalEarned)
 
     fun computeSemesterSummary(grades: List<GradeRecordEntity>, semesterName: String): SemesterSummary =
-        AcademicCalculator.computeSemesterSummary(grades.map { it.toDomain() }, semesterName)
+        AcademicCalculator.computeSemesterSummary(
+            grades = grades.map { it.toDomain() },
+            semesterName = semesterName,
+            approvedUnderloadSemesters = _approvedUnderloadSemesters.value
+        )
 
     // Calculator Actions
     fun saveCalculatorDraft(id: Int = 0, name: String, draftData: CalculatorDraftData) {
@@ -267,7 +378,8 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
             profile = profile,
             grades = grades,
             drafts = drafts,
-            maxYearEnd = maxYearEnd
+            maxYearEnd = maxYearEnd,
+            approvedUnderloadSemesters = _approvedUnderloadSemesters.value
         )
     }
 
@@ -289,10 +401,33 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
                     replaceDrafts = payload.includesDrafts
                 )
 
+                val importedApproved = if (payload.includesApprovedUnderloads) {
+                    payload.approvedUnderloadSemesters
+                        .map { AcademicCalculator.cleanSemesterName(it) }
+                        .filter { it.isNotEmpty() }
+                        .toSet()
+                } else {
+                    null
+                }
+                val currentMaxYear = withContext(Dispatchers.Main) { maxYearEnd }
+                val newMaxYear = maxOf(currentMaxYear, payload.maxYearEnd)
+
+                getApplication<Application>()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .apply {
+                        putInt(KEY_MAX_YEAR_END, newMaxYear)
+                        if (importedApproved != null) {
+                            putStringSet(KEY_APPROVED_UNDERLOAD_SEMS, HashSet(importedApproved))
+                        }
+                    }
+                    .apply()
+
+                if (importedApproved != null) {
+                    _approvedUnderloadSemesters.value = importedApproved
+                }
                 withContext(Dispatchers.Main) {
-                    val newMaxYear = maxOf(maxYearEnd, payload.maxYearEnd)
                     maxYearEnd = newMaxYear
-                    prefs.edit().putInt(KEY_MAX_YEAR_END, newMaxYear).apply()
                 }
 
                 Result.success(
@@ -312,6 +447,7 @@ class IskolarZViewModel(application: Application) : AndroidViewModel(application
     companion object {
         private const val PREFS_NAME = "iskolarz_prefs"
         private const val KEY_MAX_YEAR_END = "max_year_end"
+        private const val KEY_APPROVED_UNDERLOAD_SEMS = "approved_underload_sems"
 
         private fun defaultMaxYearEnd(): Int {
             val currentYear = Calendar.getInstance().get(Calendar.YEAR)

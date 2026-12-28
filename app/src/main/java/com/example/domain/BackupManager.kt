@@ -23,7 +23,9 @@ data class BackupPayload(
     val includesGrades: Boolean = true,
     val includesDrafts: Boolean = true,
     val skippedGradesCount: Int = 0,
-    val skippedDraftsCount: Int = 0
+    val skippedDraftsCount: Int = 0,
+    val approvedUnderloadSemesters: List<String> = emptyList(),
+    val includesApprovedUnderloads: Boolean = false
 )
 
 data class BackupSummary(
@@ -41,7 +43,8 @@ object BackupManager {
         grades: List<GradeEntry>,
         drafts: List<BackupDraftEntry>,
         maxYearEnd: Int = 2029,
-        exportedAt: Long = System.currentTimeMillis()
+        exportedAt: Long = System.currentTimeMillis(),
+        approvedUnderloadSemesters: Set<String> = emptySet()
     ): String {
         val root = LinkedHashMap<String, Any?>()
         root["format"] = FORMAT_TAG
@@ -80,6 +83,12 @@ object BackupManager {
             )
         }
 
+        root["approvedUnderloadSemesters"] = AcademicCalculator.sortSemestersChronologically(
+            approvedUnderloadSemesters
+                .map { AcademicCalculator.cleanSemesterName(it) }
+                .filter { it.isNotEmpty() }
+        )
+
         return SimpleJson.stringify(root, pretty = true)
     }
 
@@ -98,6 +107,7 @@ object BackupManager {
             val includesProfile = root.containsKey("profile") && root.raw["profile"] != null
             val includesGrades = root.containsKey("grades")
             val includesDrafts = root.containsKey("calculatorDrafts")
+            val includesApprovedUnderloads = root.containsKey("approvedUnderloadSemesters")
 
             if (!includesGrades && !includesDrafts && !includesProfile) {
                 return Result.failure(IllegalArgumentException("Backup file is missing IskolarZ data sections."))
@@ -110,6 +120,9 @@ object BackupManager {
             }
             if (includesDrafts && root.getArrayOrNull("calculatorDrafts") == null) {
                 return Result.failure(IllegalArgumentException("Invalid 'calculatorDrafts' section in backup."))
+            }
+            if (includesApprovedUnderloads && root.getArrayOrNull("approvedUnderloadSemesters") == null) {
+                return Result.failure(IllegalArgumentException("Invalid 'approvedUnderloadSemesters' section in backup."))
             }
 
             val schemaVersion = root.getInt("schemaVersion", CURRENT_SCHEMA_VERSION)
@@ -225,6 +238,21 @@ object BackupManager {
                 }
             }
 
+            val approvedUnderloadArr = root.getArrayOrNull("approvedUnderloadSemesters")
+            val approvedUnderloadSemesters = if (approvedUnderloadArr != null) {
+                AcademicCalculator.sortSemestersChronologically(
+                    buildList {
+                        for (i in 0 until approvedUnderloadArr.size) {
+                            val rawSem = approvedUnderloadArr.raw[i] as? String ?: continue
+                            val cleaned = AcademicCalculator.cleanSemesterName(rawSem)
+                            if (cleaned.isNotEmpty()) add(cleaned)
+                        }
+                    }
+                )
+            } else {
+                emptyList()
+            }
+
             Result.success(
                 BackupPayload(
                     schemaVersion = schemaVersion,
@@ -236,7 +264,9 @@ object BackupManager {
                     includesGrades = includesGrades,
                     includesDrafts = includesDrafts,
                     skippedGradesCount = skippedGrades,
-                    skippedDraftsCount = skippedDrafts
+                    skippedDraftsCount = skippedDrafts,
+                    approvedUnderloadSemesters = approvedUnderloadSemesters,
+                    includesApprovedUnderloads = includesApprovedUnderloads
                 )
             )
         } catch (e: Exception) {

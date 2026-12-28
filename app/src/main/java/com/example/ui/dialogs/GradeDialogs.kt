@@ -72,26 +72,55 @@ fun AddNewGradeDialog(
     viewModel: IskolarZViewModel,
     profile: UserProfileEntity,
     prefillCourse: CourseInfo? = null,
+    prefillGrade: String? = null,
+    prefillDraftName: String? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val grades by viewModel.gradeRecords.collectAsStateWithLifecycle()
 
-    var courseCodeInput by remember(prefillCourse) { mutableStateOf(prefillCourse?.code ?: "") }
-    var courseNameInput by remember(prefillCourse) { mutableStateOf(prefillCourse?.name ?: "") }
-    var unitsInput by remember(prefillCourse) {
-        mutableStateOf(
-            prefillCourse?.let { formatNumberClean(it.units, 1) } ?: "3.0"
-        )
-    }
-    var isPEorNSTPInput by remember(prefillCourse) {
-        mutableStateOf(prefillCourse?.category == "PE" || prefillCourse?.category == "NSTP")
-    }
-    var isGEInput by remember(prefillCourse) {
-        mutableStateOf(prefillCourse?.category == "GE")
+    val initialCourseCode = prefillCourse?.code
+        ?: prefillDraftName?.takeIf { it.isNotBlank() }
+        ?: ""
+    val initialGrade = if (prefillGrade != null && prefillGrade in AcademicCalculator.VALID_GRADES) {
+        prefillGrade
+    } else {
+        "1.00"
     }
 
-    var selectedGrade by remember { mutableStateOf("1.00") }
+    var courseCodeInput by remember(prefillCourse, prefillDraftName) { mutableStateOf(initialCourseCode) }
+    var courseNameInput by remember(prefillCourse, prefillDraftName) { mutableStateOf(prefillCourse?.name ?: "") }
+    var unitsInput by remember(prefillCourse, prefillDraftName) {
+        mutableStateOf(
+            when {
+                prefillCourse != null -> formatNumberClean(prefillCourse.units, 1)
+                !prefillDraftName.isNullOrBlank() && CourseClassifier.isPeCourse(prefillDraftName) -> "2.0"
+                !prefillDraftName.isNullOrBlank() && CourseClassifier.isNstpCourse(prefillDraftName) -> "3.0"
+                else -> "3.0"
+            }
+        )
+    }
+    var isPEorNSTPInput by remember(prefillCourse, prefillDraftName) {
+        mutableStateOf(
+            when {
+                prefillCourse != null -> prefillCourse.category == "PE" || prefillCourse.category == "NSTP"
+                !prefillDraftName.isNullOrBlank() -> CourseClassifier.isPeOrNstpCourse(prefillDraftName)
+                else -> false
+            }
+        )
+    }
+    var isGEInput by remember(prefillCourse, prefillDraftName) {
+        mutableStateOf(
+            when {
+                prefillCourse != null -> prefillCourse.category == "GE"
+                !prefillDraftName.isNullOrBlank() && !CourseClassifier.isPeOrNstpCourse(prefillDraftName) ->
+                    CourseClassifier.isGeCourse(prefillDraftName, CurriculumData.ALL_GE_CODES)
+                else -> false
+            }
+        )
+    }
+
+    var selectedGrade by remember(prefillGrade) { mutableStateOf(initialGrade) }
     val semesters = remember(profile, viewModel.maxYearEnd, grades) {
         viewModel.getAvailableSemesters(profile)
     }
@@ -102,7 +131,7 @@ fun AddNewGradeDialog(
     var isGradeDropdownExpanded by remember { mutableStateOf(false) }
     var isSemDropdownExpanded by remember { mutableStateOf(false) }
 
-    var searchQuery by remember(prefillCourse) { mutableStateOf(prefillCourse?.code ?: "") }
+    var searchQuery by remember(prefillCourse, prefillDraftName) { mutableStateOf(initialCourseCode) }
 
     val passedSubjectCodes = remember(grades) {
         grades.filter { viewModel.isPassedGrade(it.grade) }
@@ -140,7 +169,7 @@ fun AddNewGradeDialog(
                     .padding(16.dp)
                     .fillMaxWidth()
             ) {
-                item {
+                item(key = "dialog_header", contentType = "dialog_header") {
                     Text(
                         text = "ADD GRADE RECORD",
                         color = MaterialTheme.colorScheme.secondary,
@@ -172,7 +201,7 @@ fun AddNewGradeDialog(
                 }
 
                 if (searchResults.isNotEmpty()) {
-                    item {
+                    item(key = "suggestions_header", contentType = "suggestions_header") {
                         Text(
                             "Curriculum Suggestions (Click to Auto-fill):",
                             fontSize = 11.sp,
@@ -182,7 +211,8 @@ fun AddNewGradeDialog(
                     }
                     items(
                         items = searchResults.take(4),
-                        key = { "suggest_${it.code}" }
+                        key = { "suggest_${it.code}" },
+                        contentType = { "course_suggestion" }
                     ) { course ->
                         Card(
                             modifier = Modifier
@@ -218,7 +248,7 @@ fun AddNewGradeDialog(
                     }
                 }
 
-                item {
+                item(key = "grade_form", contentType = "grade_form") {
                     Spacer(modifier = Modifier.height(16.dp))
 
                     val matchedCourse = remember(courseCodeInput, allMasterCourses) {
@@ -825,7 +855,8 @@ fun ViewAllGradesDialog(
                 ) {
                     items(
                         items = grades,
-                        key = { it.id }
+                        key = { it.id },
+                        contentType = { "grade_row" }
                     ) { grade ->
                         GradeItemRow(
                             gradeRecord = grade,
